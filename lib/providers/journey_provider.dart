@@ -64,6 +64,8 @@ class JourneyProvider with ChangeNotifier {
   DateTime? _alarmTriggeredAt;
   double _initialDistanceMeters = 0.0;
   String? _warningMessage;
+  bool _gpsDisabled = false;
+  bool _positionStreamFailed = false;
 
   StreamSubscription<LocationReading>? _locationSubscription;
   StreamSubscription<ServiceStatus>? _serviceStatusSubscription;
@@ -115,7 +117,17 @@ class JourneyProvider with ChangeNotifier {
   int get estimatedArrivalMinutes => _estimatedArrivalMinutes;
   List<LatLng> get routePolyline => List.unmodifiable(_routePolyline);
   bool get isRoadRoute => _isRoadRoute;
-  String? get warningMessage => _warningMessage;
+  String? get warningMessage => trackingWarning ?? _warningMessage;
+  String? get trackingWarning {
+    if (!isJourneyActive) return null;
+    if (_gpsDisabled) {
+      return 'GPS is off. Turn on Location Services to resume location updates.';
+    }
+    if (_positionStreamFailed) {
+      return 'Live location is unavailable. Check location access and GPS signal.';
+    }
+    return null;
+  }
   DateTime? get journeyStartTime => _journeyStartTime;
 
   double get destinationBearing =>
@@ -150,19 +162,12 @@ class JourneyProvider with ChangeNotifier {
 
     _serviceStatusSubscription =
         _locationService.serviceStatusStream.listen((status) {
-      if (status == ServiceStatus.disabled) {
-        if (isJourneyActive) {
-          _warningMessage =
-              '⚠️ GPS is disabled! Turn on Location Services to keep alarm active.';
-          notifyListeners();
-          _refreshNotification();
-        }
-      } else if (status == ServiceStatus.enabled) {
-        if (_warningMessage?.contains('GPS is disabled') ?? false) {
-          _warningMessage = null;
-          notifyListeners();
-          _refreshNotification();
-        }
+      final disabled = status == ServiceStatus.disabled;
+      if (_gpsDisabled == disabled) return;
+      _gpsDisabled = disabled;
+      if (isJourneyActive) {
+        notifyListeners();
+        _refreshNotification();
       }
     });
   }
@@ -223,9 +228,7 @@ class JourneyProvider with ChangeNotifier {
             ),
           );
 
-          _locationSubscription?.cancel();
-          _locationSubscription =
-              _locationService.locationStream.listen(_onLocationUpdate);
+          _listenForLiveLocations();
 
           _notificationUpdateTimer?.cancel();
           _notificationUpdateTimer = Timer.periodic(
@@ -445,9 +448,7 @@ class JourneyProvider with ChangeNotifier {
       distanceFilterMeters: _getAdaptiveDistanceFilter(_remainingDistanceMeters),
     );
 
-    _locationSubscription?.cancel();
-    _locationSubscription =
-        _locationService.locationStream.listen(_onLocationUpdate);
+    _listenForLiveLocations();
 
     // 4. Start periodic background notification updater
     _notificationUpdateTimer?.cancel();
@@ -458,6 +459,26 @@ class JourneyProvider with ChangeNotifier {
     await _saveActiveState();
     notifyListeners();
     return true;
+  }
+
+  void _listenForLiveLocations() {
+    _positionStreamFailed = false;
+    _locationSubscription?.cancel();
+    _locationSubscription = _locationService.locationStream.listen(
+      (reading) {
+        if (!isJourneyActive || !reading.isAccurate) return;
+        final recovered = _positionStreamFailed;
+        if (recovered) _positionStreamFailed = false;
+        _onLocationUpdate(reading);
+        if (recovered) _refreshNotification();
+      },
+      onError: (Object _) {
+        if (!isJourneyActive || _positionStreamFailed) return;
+        _positionStreamFailed = true;
+        notifyListeners();
+        _refreshNotification();
+      },
+    );
   }
 
   void _onLocationUpdate(LocationReading reading) {
@@ -559,16 +580,23 @@ class JourneyProvider with ChangeNotifier {
   Future<void> _refreshNotification() async {
     if (!isJourneyActive || _selectedDestination == null) return;
 
-    final distStr = Formatters.formatDistance(_remainingDistanceMeters, _distanceUnit);
+    final locationUnavailable = trackingWarning != null;
+    final distStr = locationUnavailable
+        ? 'Distance unavailable'
+        : Formatters.formatDistance(_remainingDistanceMeters, _distanceUnit);
     final etaClock = _estimatedArrivalMinutes > 0
         ? ' (~${Formatters.formatEtaClockTime(_estimatedArrivalMinutes)})'
         : '';
-    final etaStr = 'ETA: ~${_estimatedArrivalMinutes}m$etaClock';
+    final etaStr = locationUnavailable
+        ? 'ETA unavailable'
+        : 'ETA: ~${_estimatedArrivalMinutes}m$etaClock';
     final statusStr = _status == JourneyStatus.alarmActive
         ? '🚨 ALARM TRIGGERED'
-        : _status == JourneyStatus.approaching
-            ? 'Approaching Alert Zone'
-            : 'Monitoring Active';
+        : locationUnavailable
+            ? 'Location updates unavailable'
+            : _status == JourneyStatus.approaching
+                ? 'Approaching Alert Zone'
+                : 'Monitoring Active';
 
     await _backgroundService.updateNotification(
       destinationName: _selectedDestination!.name,
