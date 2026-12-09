@@ -317,7 +317,7 @@ class _ProximityMapState extends State<ProximityMap> {
                     heroTag: 'map_google_maps_offline',
                     backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
                     foregroundColor: const Color(0xFF10B981),
-                    tooltip: 'Open in downloaded Google Maps',
+                    tooltip: 'Open in Google Maps',
                     onPressed: _openGoogleMapsOffline,
                     child: const Icon(Icons.explore_rounded, size: 20),
                   ),

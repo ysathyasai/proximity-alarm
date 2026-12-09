@@ -118,9 +118,9 @@ class _ActiveJourneyScreenState extends State<ActiveJourneyScreen> {
               });
             },
           ),
-          // Open in Google Maps offline button
+          // Always allow opening the destination explicitly.
           IconButton(
-            tooltip: 'Open in downloaded Google Maps',
+            tooltip: 'Open destination in Google Maps',
             icon: const Icon(Icons.explore_rounded, color: Color(0xFF10B981)),
             onPressed: () {
               if (journey.destination != null) {
@@ -283,7 +283,7 @@ class _ActiveJourneyScreenState extends State<ActiveJourneyScreen> {
                   routePoints: jp.routePolyline,
                   isInteractive: true,
                   showRecenterButtons: true,
-                  showGoogleMapsButton: true,
+                  showGoogleMapsButton: settings.preferOfflineGoogleMaps,
                   showRadiusCircle: settings.showRadiusCircle,
                   showConnectingLine: settings.showConnectingLine,
                   showRoutePolyline: settings.showRoutePolyline,
@@ -502,20 +502,6 @@ class _ActiveJourneyScreenState extends State<ActiveJourneyScreen> {
                               ),
                             ),
                             const SizedBox(width: 10),
-                            IconButton.filledTonal(
-                              tooltip: 'Open in downloaded Google Maps',
-                              icon: const Icon(Icons.explore_rounded, color: Color(0xFF10B981)),
-                              onPressed: () {
-                                if (dest != null) {
-                                  MapLauncherService.openGoogleMaps(
-                                    latitude: dest.latitude,
-                                    longitude: dest.longitude,
-                                    label: dest.name,
-                                  );
-                                }
-                              },
-                            ),
-                            const SizedBox(width: 6),
                             IconButton.filledTonal(
                               tooltip: 'Test alarm trigger immediately',
                               icon: const Icon(Icons.notifications_active_rounded),
