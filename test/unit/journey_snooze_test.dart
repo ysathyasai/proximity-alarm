@@ -41,6 +41,8 @@ class _Alarm extends Fake implements AlarmService {
   int starts = 0;
   int stops = 0;
   Completer<void>? delayedStop;
+  Completer<void>? nextStartup;
+  final autoDismiss = <VoidCallback>[];
 
   @override
   Future<void> startAlarm({
@@ -55,6 +57,10 @@ class _Alarm extends Fake implements AlarmService {
     VoidCallback? onAutoDismiss,
   }) async {
     starts++;
+    if (onAutoDismiss != null) autoDismiss.add(onAutoDismiss);
+    final pending = nextStartup;
+    nextStartup = null;
+    await pending?.future;
   }
 
   @override
@@ -101,10 +107,13 @@ void main() {
   late _Alarm alarm;
   late _Notifications notifications;
 
-  Future<VoidCallback> ring(WidgetTester tester) async {
+  Future<VoidCallback> ring(
+    WidgetTester tester, {
+    Completer<void>? firstAudio,
+  }) async {
     SharedPreferences.setMockInitialValues({});
     repository = LocalStorageRepository(await SharedPreferences.getInstance());
-    alarm = _Alarm();
+    alarm = _Alarm()..nextStartup = firstAudio;
     notifications = _Notifications();
     provider = JourneyProvider(
       locationService: _Location(),
@@ -132,7 +141,7 @@ void main() {
     );
     await tester.pump();
     expect(alarm.starts, 1);
-    expect(notifications.shown, 1);
+    expect(notifications.shown, firstAudio == null ? 1 : 0);
     return dispose;
   }
 
@@ -249,6 +258,40 @@ void main() {
       JourneyOutcome.alarmTriggeredAndDismissed,
       JourneyOutcome.cancelledByUser,
     ]);
+  });
+
+  testWidgets(
+    'a stopped journey cannot publish its waiting alarm notification',
+    (tester) async {
+      final firstAudio = Completer<void>();
+      await ring(tester, firstAudio: firstAudio);
+      await provider.stopJourney(outcome: JourneyOutcome.cancelledByUser);
+      firstAudio.complete();
+      await tester.pump();
+      expect(notifications.shown, 0);
+      expect(provider.isJourneyActive, isFalse);
+    },
+  );
+
+  testWidgets('old startup and timer cannot interfere with a newer alarm', (
+    tester,
+  ) async {
+    final firstAudio = Completer<void>();
+    await ring(tester, firstAudio: firstAudio);
+    await provider.dismissAlarm();
+    provider.resetToIdle();
+    provider.testAlarmImmediately();
+    await tester.pump();
+    expect(notifications.shown, 1);
+
+    firstAudio.complete();
+    await tester.pump();
+    alarm.autoDismiss.first();
+    await tester.pump();
+    expect(notifications.shown, 1);
+    expect(provider.isAlarmActive, isTrue);
+    expect(alarm.stops, 1);
+    await provider.dismissAlarm();
   });
 
   testWidgets('dismissing a snoozed alarm cancels its timer', (tester) async {
