@@ -1,0 +1,42 @@
+name: Flutter checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  flutter-tests:
+    name: Locked Flutter tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Flutter 3.47.4
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/flutter_linux_3.47.4-stable.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 --max-time 300 \
+            --output "$archive" \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.4-stable.tar.xz
+          printf '%s  %s\n' '5b45f0ceda99b9bebdc873e7e69f6450aeb4c30f454b505e2e62fc9255a907d3' "$archive" | sha256sum --check --strict
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Run Flutter tests with locked dependencies
+        shell: bash
+        run: |
+          flutter --no-version-check --version
+          flutter --no-version-check pub get --enforce-lockfile
+          flutter --no-version-check test --no-pub --reporter expanded
+          git diff --exit-code -- pubspec.lock
