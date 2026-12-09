@@ -60,6 +60,7 @@ class JourneyProvider with ChangeNotifier {
   int _routeRequestId = 0;
 
   bool _hasTriggeredAlarmThisJourney = false;
+  int _alarmRequestId = 0;
   bool _hasTriggeredEarlyWarning = false;
   DateTime? _journeyStartTime;
   DateTime? _alarmTriggeredAt;
@@ -643,8 +644,11 @@ class JourneyProvider with ChangeNotifier {
     }
     _hasTriggeredAlarmThisJourney = true;
     _status = JourneyStatus.alarmActive;
+    final requestId = ++_alarmRequestId;
+    bool isCurrent() => requestId == _alarmRequestId && isAlarmActive;
 
     final appSettings = await _repository.loadSettings();
+    if (!isCurrent()) return;
 
     // 1. Start loud looping audio and vibration with user preferences
     await _alarmService.startAlarm(
@@ -657,17 +661,19 @@ class JourneyProvider with ChangeNotifier {
       targetVolume: appSettings.alarmVolume,
       maxDurationMinutes: appSettings.maxAlarmDurationMinutes,
       onAutoDismiss: () {
-        snoozeAlarm();
+        if (isCurrent()) snoozeAlarm();
       },
     );
+    if (!isCurrent()) return;
 
     // 2. Display urgent full screen alarm notification
     await _notificationService.showAlarmNotification();
+    if (!isCurrent()) return;
 
     // 3. Update background ongoing service notification
     await _refreshNotification();
 
-    notifyListeners();
+    if (isCurrent()) notifyListeners();
   }
 
   /// Dismisses a ringing or snoozed alarm and records journey completion.
@@ -692,6 +698,7 @@ class JourneyProvider with ChangeNotifier {
     if (!isAlarmActive || _snoozeRequest != null || _journeyCompletion != null) {
       return;
     }
+    _alarmRequestId++;
     final request = Object();
     _snoozeRequest = request;
     final duration = Duration(minutes: minutes ?? _snoozeDurationMinutes);
@@ -735,6 +742,7 @@ class JourneyProvider with ChangeNotifier {
     if (pending != null) return pending;
     if (!isJourneyActive) return;
 
+    _alarmRequestId++;
     // Publish the pending operation before any platform work can yield.
     final completion = Future<void>.microtask(() async {
       _cancelSnooze();
@@ -843,6 +851,7 @@ class JourneyProvider with ChangeNotifier {
   }
 
   void resetToIdle() {
+    _alarmRequestId++;
     _cancelSnooze();
     _status = JourneyStatus.idle;
     _selectedDestination = null;
@@ -855,6 +864,7 @@ class JourneyProvider with ChangeNotifier {
 
   @override
   void dispose() {
+    _alarmRequestId++;
     _routeRequestId++;
     _cancelSnooze();
     _serviceStatusSubscription?.cancel();
