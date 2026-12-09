@@ -59,10 +59,7 @@ class NotificationService {
   }
 
   /// Shows urgent high-priority alarm notification with Full Screen Intent and Dismiss action.
-  Future<void> showAlarmNotification({
-    required String destinationName,
-    required String distanceFormatted,
-  }) async {
+  Future<void> showAlarmNotification() async {
     final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       channelIdAlarm,
       channelNameAlarm,
@@ -71,7 +68,7 @@ class NotificationService {
       priority: Priority.high,
       fullScreenIntent: true,
       category: AndroidNotificationCategory.alarm,
-      visibility: NotificationVisibility.public,
+      visibility: NotificationVisibility.private,
       ongoing: true,
       autoCancel: false,
       actions: <AndroidNotificationAction>[
@@ -90,7 +87,7 @@ class NotificationService {
     await _notificationsPlugin.show(
       id: alarmNotificationId,
       title: '🚨 WAKE UP! Approaching Destination',
-      body: '$destinationName is within $distanceFormatted! Get ready to disembark.',
+      body: 'Get ready to disembark. Open Proximity Alarm for details.',
       notificationDetails: details,
       payload: 'ALARM_ACTIVE',
     );
