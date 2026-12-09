@@ -36,6 +36,7 @@ class JourneyProvider with ChangeNotifier {
   final LocalStorageRepository _repository;
 
   JourneyStatus _status = JourneyStatus.idle;
+  bool _startingJourney = false;
   Destination? _selectedDestination;
   double _radiusMeters = AppConstants.defaultRadiusMeters;
   int _prepWindowMinutes = AppConstants.defaultPrepWindowMinutes;
@@ -337,8 +338,18 @@ class JourneyProvider with ChangeNotifier {
 
   /// Starts live journey monitoring with Foreground Service & GPS tracking.
   Future<bool> startJourney({AppSettings? settings}) async {
-    if (_selectedDestination == null) return false;
+    if (_selectedDestination == null || _startingJourney || isJourneyActive) {
+      return false;
+    }
+    _startingJourney = true;
+    try {
+      return await _startJourney(settings);
+    } finally {
+      _startingJourney = false;
+    }
+  }
 
+  Future<bool> _startJourney(AppSettings? settings) async {
     // 1. Permission verification & proactive user request
     var permResult = await PermissionUtils.checkAllPermissions();
     if (!permResult.isReadyForMonitoring) {
@@ -359,6 +370,33 @@ class JourneyProvider with ChangeNotifier {
         _currentSpeedMps = fix.speedMetersPerSec;
         _currentHeading = fix.heading;
       }
+    }
+
+    // Do not arm the journey until the platform confirms service startup.
+    final destination = _selectedDestination;
+    if (destination == null) return false;
+    final unit = settings?.distanceUnit ?? _distanceUnit;
+    final distance = Formatters.formatDistance(_remainingDistanceMeters, unit);
+    bool started;
+    try {
+      started = await _backgroundService.startForegroundMonitoring(
+        destinationName: destination.name,
+        destinationLat: destination.latitude,
+        destinationLng: destination.longitude,
+        radiusMeters: _radiusMeters,
+        prepWindowMinutes: _prepWindowMinutes,
+        initialStatusText: 'Tracking to ${destination.name} ($distance)',
+      );
+    } on Exception catch (error) {
+      debugPrint('Foreground monitoring failed to start: ${error.runtimeType}');
+      started = false;
+    }
+
+    if (!started) {
+      _warningMessage =
+          'Background monitoring could not start. Keep the app open and tap Start Journey Monitoring to try again.';
+      notifyListeners();
+      return false;
     }
 
     _status = JourneyStatus.active;
@@ -387,17 +425,6 @@ class JourneyProvider with ChangeNotifier {
             'Notice: You are currently already within the ${Formatters.formatDistance(_radiusMeters, _distanceUnit)} alert radius!';
       }
     }
-
-    // 2. Start Foreground Service for uninterrupted background tracking
-    await _backgroundService.startForegroundMonitoring(
-      destinationName: _selectedDestination!.name,
-      destinationLat: _selectedDestination!.latitude,
-      destinationLng: _selectedDestination!.longitude,
-      radiusMeters: _radiusMeters,
-      prepWindowMinutes: _prepWindowMinutes,
-      initialStatusText:
-          'Tracking to ${_selectedDestination!.name} (${Formatters.formatDistance(_remainingDistanceMeters, _distanceUnit)})',
-    );
 
     // 3. Start Location Service Stream
     _locationService.startTracking(
