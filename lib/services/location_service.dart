@@ -116,8 +116,10 @@ class LocationService {
           _locationController.add(reading);
         }
       },
-      onError: (error) {
-        // Stream error handling
+      onError: (Object error, StackTrace stackTrace) {
+        if (!_locationController.isClosed) {
+          _locationController.addError(error, stackTrace);
+        }
       },
     );
   }

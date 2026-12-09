@@ -166,6 +166,7 @@ class _ActiveJourneyScreenState extends State<ActiveJourneyScreen> {
           final etaMinutes = jp.estimatedArrivalMinutes;
           final speed = jp.currentSpeedMps;
           final isApproaching = jp.status == JourneyStatus.approaching;
+          final trackingWarning = jp.trackingWarning;
 
           if (_isNightNapMode) {
             return GestureDetector(
@@ -216,28 +217,36 @@ class _ActiveJourneyScreenState extends State<ActiveJourneyScreen> {
                       maxLines: 2,
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      Formatters.formatDistance(remainingDist, unit),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 48,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -1,
+                    if (trackingWarning != null)
+                      Text(
+                        trackingWarning,
+                        style: const TextStyle(color: Color(0xFFFBBF24)),
+                        textAlign: TextAlign.center,
+                      )
+                    else ...[
+                      Text(
+                        Formatters.formatDistance(remainingDist, unit),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 48,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -1,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      jp.useTimerAlert
-                          ? 'ETA: ~${Formatters.formatDurationMinutes(etaMinutes)}'
-                          : 'Monitoring Radius (< ${Formatters.formatDistance(jp.radiusMeters, unit)})',
-                      style: TextStyle(
-                        color: isApproaching
-                            ? const Color(0xFFFBBF24)
-                            : const Color(0xFF60A5FA),
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                      const SizedBox(height: 8),
+                      Text(
+                        jp.useTimerAlert
+                            ? 'ETA: ~${Formatters.formatDurationMinutes(etaMinutes)}'
+                            : 'Monitoring Radius (< ${Formatters.formatDistance(jp.radiusMeters, unit)})',
+                        style: TextStyle(
+                          color: isApproaching
+                              ? const Color(0xFFFBBF24)
+                              : const Color(0xFF60A5FA),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
+                    ],
                     const Spacer(),
                     const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -304,6 +313,14 @@ class _ActiveJourneyScreenState extends State<ActiveJourneyScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (trackingWarning != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text(
+                              '$trackingWarning Distance and ETA may be stale.',
+                              style: TextStyle(color: theme.colorScheme.error),
+                            ),
+                          ),
                         // Status banner
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

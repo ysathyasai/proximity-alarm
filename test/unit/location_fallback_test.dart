@@ -18,6 +18,7 @@ void main() {
   late LocationService service;
   late TestDefaultBinaryMessenger messenger;
   late List<LocationReading> emitted;
+  late List<Object> failures;
   late MockStreamHandlerEventSink updates;
 
   void stub({Map<String, Object>? live, Object? cached}) {
@@ -40,6 +41,7 @@ void main() {
     messenger = tester.binding.defaultBinaryMessenger;
     service = LocationService();
     emitted = [];
+    failures = [];
     messenger.setMockStreamHandler(
       _events,
       MockStreamHandler.inline(
@@ -48,7 +50,10 @@ void main() {
         },
       ),
     );
-    final subscription = service.locationStream.listen(emitted.add);
+    final subscription = service.locationStream.listen(
+      emitted.add,
+      onError: failures.add,
+    );
     addTearDown(() async {
       await subscription.cancel();
       service.dispose();
@@ -83,6 +88,22 @@ void main() {
     updates.success(_position(0.0001, 8, 3)); // About 11 m in three seconds.
     await tester.pump();
     expect(emitted.map((x) => x.position.longitude), [0.0001]);
+  });
+
+  testWidgets('position stream surfaces an error and still forwards recovery', (
+    tester,
+  ) async {
+    setup(tester);
+    service.startTracking();
+    await tester.pump();
+    updates.error(code: 'synthetic_gps_error');
+    await tester.pump();
+    expect(failures, hasLength(1));
+    expect(emitted, isEmpty);
+
+    updates.success(_position(0, 8, 3));
+    await tester.pump();
+    expect(emitted, hasLength(1));
   });
 
   testWidgets('unavailable live and cached fixes return no reading', (

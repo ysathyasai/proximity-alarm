@@ -1,11 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:provider/provider.dart';
 import 'package:proximity_alarm/data/models/destination.dart';
 import 'package:proximity_alarm/data/repositories/local_storage_repository.dart';
+import 'package:proximity_alarm/presentation/screens/active_journey_screen.dart';
 import 'package:proximity_alarm/providers/journey_provider.dart';
+import 'package:proximity_alarm/providers/settings_provider.dart';
 import 'package:proximity_alarm/services/alarm_service.dart';
 import 'package:proximity_alarm/services/background_monitoring_service.dart';
 import 'package:proximity_alarm/services/location_service.dart';
@@ -16,9 +21,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Location extends Fake implements LocationService {
   int trackingStarts = 0;
   int subscriptions = 0;
+  final samples = StreamController<LocationReading>.broadcast();
+  final serviceStatus = StreamController<ServiceStatus>.broadcast();
 
   @override
-  Stream<ServiceStatus> get serviceStatusStream => const Stream.empty();
+  Stream<ServiceStatus> get serviceStatusStream => serviceStatus.stream;
 
   @override
   Future<LocationReading?> getCurrentLocation() async => null;
@@ -26,7 +33,7 @@ class _Location extends Fake implements LocationService {
   @override
   Stream<LocationReading> get locationStream {
     subscriptions++;
-    return const Stream.empty();
+    return samples.stream;
   }
 
   @override
@@ -34,11 +41,16 @@ class _Location extends Fake implements LocationService {
 
   @override
   void stopTracking() {}
+
+  @override
+  void updateDistanceFilter(int meters) {}
 }
 
 class _Background extends Fake implements BackgroundMonitoringService {
   int starts = 0;
   int updates = 0;
+  String? latestMonitoringStatus;
+  String? latestEta;
   final replies = <Completer<bool>>[];
 
   @override
@@ -67,6 +79,8 @@ class _Background extends Fake implements BackgroundMonitoringService {
     required String monitoringStatus,
   }) async {
     updates++;
+    latestMonitoringStatus = monitoringStatus;
+    latestEta = etaText;
   }
 
   @override
@@ -121,6 +135,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     repository = LocalStorageRepository(await SharedPreferences.getInstance());
     location = _Location();
+    addTearDown(() async {
+      await location.samples.close();
+      await location.serviceStatus.close();
+    });
     background = _Background();
     provider = JourneyProvider(
       locationService: location,
@@ -194,6 +212,76 @@ void main() {
       }
     },
   );
+
+  testWidgets('GPS failure warns in both views until an accurate live fix', (
+    tester,
+  ) async {
+    await setup(tester);
+    final startup = provider.startJourney();
+    await tester.pump();
+    background.replies.single.complete(true);
+    expect(await startup, isTrue);
+    final settings = SettingsProvider(repository);
+    addTearDown(settings.dispose);
+    try {
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: provider),
+            ChangeNotifierProvider.value(value: settings),
+          ],
+          child: const MaterialApp(home: ActiveJourneyScreen()),
+        ),
+      );
+      await tester.pump();
+      location.samples.addError(StateError('synthetic GPS provider failure'));
+      await tester.pump();
+      await tester.pump();
+      const warning =
+          'Live location is unavailable. Check location access and GPS signal.';
+      expect(find.textContaining(warning), findsOneWidget);
+      expect(background.latestMonitoringStatus, 'Location updates unavailable');
+      expect(background.latestEta, 'ETA unavailable');
+
+      await tester.tap(find.byIcon(Icons.nightlight_round));
+      await tester.pump();
+      expect(find.text(warning), findsOneWidget);
+
+      location.serviceStatus.add(ServiceStatus.disabled);
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('GPS is off'), findsOneWidget);
+      location.serviceStatus.add(ServiceStatus.enabled);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(warning), findsOneWidget);
+
+      LocationReading sample(bool accurate) => LocationReading(
+        position: const LatLng(45, 0),
+        accuracy: accurate ? 8 : 250,
+        speedMetersPerSec: 5,
+        heading: 0,
+        timestamp: DateTime.utc(2020),
+        isAccurate: accurate,
+      );
+
+      location.samples.add(sample(false));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(warning), findsOneWidget);
+
+      location.samples.add(sample(true));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(warning), findsNothing);
+      expect(background.latestMonitoringStatus, 'Monitoring Active');
+      expect(provider.currentPosition, const LatLng(45, 0));
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await provider.stopJourney();
+    }
+    expect(provider.trackingWarning, isNull);
+  });
 
   testWidgets('rapid repeat taps do not start a second foreground request', (
     tester,
