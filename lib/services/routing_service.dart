@@ -90,19 +90,17 @@ class RoutingService {
       // Fallback on network or timeout failure
     }
 
-    // Direct geodesic line fallback
+    // Return a straight-line estimate without caching the transient failure.
     final fallbackEta = GeoUtils.estimateEtaMinutes(
       distanceMeters: directDistance,
       currentSpeedMetersPerSec: 0,
     );
-    final fallbackResult = RouteResult(
+    return RouteResult(
       polylinePoints: [origin, destination],
       distanceMeters: directDistance,
       durationMinutes: fallbackEta,
       isRoadRoute: false,
     );
-    _cache[cacheKey] = fallbackResult;
-    return fallbackResult;
   }
 }
 
