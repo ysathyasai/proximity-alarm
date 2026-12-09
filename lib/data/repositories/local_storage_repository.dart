@@ -161,8 +161,9 @@ class LocalStorageRepository {
 
   Future<void> addRecentSearch(Destination destination) async {
     final List<Destination> recents = await loadRecentSearches();
+    // Stops can share a name; only replace the same record or location.
     recents.removeWhere((d) =>
-        d.name.toLowerCase() == destination.name.toLowerCase() ||
+        d.id == destination.id ||
         (d.latitude == destination.latitude &&
             d.longitude == destination.longitude));
     recents.insert(0, destination);
