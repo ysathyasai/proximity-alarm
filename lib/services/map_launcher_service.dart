@@ -12,8 +12,9 @@ class MapLauncherService {
     // 1. Try Android native google.navigation intent first (works with offline downloaded areas)
     final Uri navUri = Uri.parse('google.navigation:q=$latitude,$longitude');
     try {
-      if (await canLaunchUrl(navUri)) {
-        return await launchUrl(navUri, mode: LaunchMode.externalApplication);
+      if (await canLaunchUrl(navUri) &&
+          await launchUrl(navUri, mode: LaunchMode.externalApplication)) {
+        return true;
       }
     } catch (_) {}
 
@@ -21,8 +22,9 @@ class MapLauncherService {
     final Uri geoUri =
         Uri.parse('geo:$latitude,$longitude?q=$latitude,$longitude($encodedLabel)');
     try {
-      if (await canLaunchUrl(geoUri)) {
-        return await launchUrl(geoUri, mode: LaunchMode.externalApplication);
+      if (await canLaunchUrl(geoUri) &&
+          await launchUrl(geoUri, mode: LaunchMode.externalApplication)) {
+        return true;
       }
     } catch (_) {}
 
