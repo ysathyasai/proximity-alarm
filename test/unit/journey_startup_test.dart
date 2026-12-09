@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:proximity_alarm/data/models/destination.dart';
+import 'package:proximity_alarm/data/models/journey.dart';
 import 'package:proximity_alarm/data/repositories/local_storage_repository.dart';
 import 'package:proximity_alarm/presentation/screens/active_journey_screen.dart';
 import 'package:proximity_alarm/providers/journey_provider.dart';
@@ -111,7 +112,7 @@ void main() {
   late _Location location;
   late _Background background;
 
-  Future<void> setup(WidgetTester tester) async {
+  Future<void> setup(WidgetTester tester, {Journey? saved}) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(geoChannel, (call) async {
       switch (call.method) {
@@ -134,6 +135,7 @@ void main() {
     });
     SharedPreferences.setMockInitialValues({});
     repository = LocalStorageRepository(await SharedPreferences.getInstance());
+    if (saved != null) await repository.saveActiveJourney(saved);
     location = _Location();
     addTearDown(() async {
       await location.samples.close();
@@ -150,15 +152,86 @@ void main() {
     );
     addTearDown(provider.dispose);
     await tester.pump();
-    provider.selectDestination(
-      Destination(
-        name: 'Synthetic stop',
-        address: '',
-        latitude: 0,
-        longitude: 0,
-      ),
-    );
+    if (saved == null)
+      provider.selectDestination(
+        Destination(
+          name: 'Synthetic stop',
+          address: '',
+          latitude: 0,
+          longitude: 0,
+        ),
+      );
   }
+
+  Journey savedTrip(Duration age) => Journey(
+    destination: Destination(
+      name: 'Saved synthetic stop',
+      address: '',
+      latitude: 0,
+      longitude: 0,
+    ),
+    startTime: DateTime.now().subtract(age),
+    startLatitude: 0,
+    startLongitude: 0,
+    initialDistanceMeters: 7500,
+    alertRadiusMeters: 500,
+    prepWindowMinutes: 7,
+    outcome: JourneyOutcome.inProgress,
+  );
+
+  testWidgets('failed saved-journey recovery leaves monitoring off', (
+    tester,
+  ) async {
+    final saved = savedTrip(const Duration(hours: 1));
+    await setup(tester, saved: saved);
+    background.replies.single.complete(false);
+    await tester.pump();
+    try {
+      expect(provider.isJourneyActive, isFalse);
+      expect(provider.status, JourneyStatus.configuring);
+      expect(provider.destination?.name, saved.destination.name);
+      expect(provider.warningMessage, contains('could not resume'));
+      expect(location.trackingStarts, 0);
+      expect(location.subscriptions, 0);
+      expect((await repository.loadActiveJourney())?.id, saved.id);
+      await tester.pump(const Duration(seconds: 46));
+      expect(background.updates, 0);
+    } finally {
+      if (provider.isJourneyActive) await provider.stopJourney();
+    }
+  });
+
+  testWidgets('saved journey becomes active only after confirmed startup', (
+    tester,
+  ) async {
+    final saved = savedTrip(const Duration(hours: 1));
+    await setup(tester, saved: saved);
+    try {
+      expect(provider.isJourneyActive, isFalse);
+      expect(location.trackingStarts, 0);
+    } finally {
+      background.replies.single.complete(true);
+      await tester.pump();
+      try {
+        expect(provider.isJourneyActive, isTrue);
+        expect(provider.journeyStartTime, saved.startTime);
+        expect(provider.radiusMeters, 500);
+        expect(provider.prepWindowMinutes, 7);
+        expect(location.trackingStarts, 1);
+      } finally {
+        if (provider.isJourneyActive) await provider.stopJourney();
+      }
+    }
+  });
+
+  testWidgets('expired snapshots do not start background recovery', (
+    tester,
+  ) async {
+    await setup(tester, saved: savedTrip(const Duration(hours: 13)));
+    expect(background.starts, 0);
+    expect(provider.isJourneyActive, isFalse);
+    expect(await repository.loadActiveJourney(), isNull);
+  });
 
   testWidgets('rejected foreground startup leaves the journey unarmed', (
     tester,

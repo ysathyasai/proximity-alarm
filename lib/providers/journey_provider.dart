@@ -173,6 +173,7 @@ class JourneyProvider with ChangeNotifier {
   }
 
   Future<void> _recoverActiveJourney() async {
+    _startingJourney = true;
     try {
       final active = await _repository.loadActiveJourney();
       if (active != null) {
@@ -183,7 +184,7 @@ class JourneyProvider with ChangeNotifier {
           _prepWindowMinutes = active.prepWindowMinutes;
           _journeyStartTime = active.startTime;
           _initialDistanceMeters = active.initialDistanceMeters;
-          _status = JourneyStatus.active;
+          _status = JourneyStatus.configuring;
 
           final settings = await _repository.loadSettings();
           _alertMode = settings.alertMode;
@@ -210,16 +211,24 @@ class JourneyProvider with ChangeNotifier {
             );
           }
 
-          await _backgroundService.startForegroundMonitoring(
-            destinationName: active.destination.name,
-            destinationLat: active.destination.latitude,
-            destinationLng: active.destination.longitude,
-            radiusMeters: _radiusMeters,
-            prepWindowMinutes: _prepWindowMinutes,
-            initialStatusText:
-                'Resumed tracking to ${active.destination.name} (${Formatters.formatDistance(_remainingDistanceMeters, _distanceUnit)})',
+          if (_selectedDestination?.id != active.destination.id) return;
+          final started = await _tryStartForegroundMonitoring(
+            destination: active.destination,
+            prefix: 'Resuming tracking to',
+            distanceUnit: _distanceUnit,
           );
+          if (_selectedDestination?.id != active.destination.id) {
+            if (started) await _backgroundService.stopForegroundMonitoring();
+            return;
+          }
+          if (!started) {
+            _warningMessage = 'The saved journey could not resume. '
+                'Tap Start Journey Monitoring to try again.';
+            notifyListeners();
+            return;
+          }
 
+          _status = JourneyStatus.active;
           _locationService.startTracking(
             distanceFilterMeters: _getAdaptiveDistanceFilter(
               _remainingDistanceMeters > 0
@@ -246,8 +255,10 @@ class JourneyProvider with ChangeNotifier {
           await _repository.saveActiveJourney(null);
         }
       }
-    } catch (e) {
-      debugPrint('Error recovering active journey: $e');
+    } catch (error) {
+      debugPrint('Error recovering active journey: ${error.runtimeType}');
+    } finally {
+      _startingJourney = false;
     }
   }
 
@@ -392,22 +403,11 @@ class JourneyProvider with ChangeNotifier {
     // Do not arm the journey until the platform confirms service startup.
     final destination = _selectedDestination;
     if (destination == null) return false;
-    final unit = settings?.distanceUnit ?? _distanceUnit;
-    final distance = Formatters.formatDistance(_remainingDistanceMeters, unit);
-    bool started;
-    try {
-      started = await _backgroundService.startForegroundMonitoring(
-        destinationName: destination.name,
-        destinationLat: destination.latitude,
-        destinationLng: destination.longitude,
-        radiusMeters: _radiusMeters,
-        prepWindowMinutes: _prepWindowMinutes,
-        initialStatusText: 'Tracking to ${destination.name} ($distance)',
-      );
-    } on Exception catch (error) {
-      debugPrint('Foreground monitoring failed to start: ${error.runtimeType}');
-      started = false;
-    }
+    final started = await _tryStartForegroundMonitoring(
+      destination: destination,
+      prefix: 'Tracking to',
+      distanceUnit: settings?.distanceUnit ?? _distanceUnit,
+    );
 
     if (!started) {
       _warningMessage =
@@ -459,6 +459,27 @@ class JourneyProvider with ChangeNotifier {
     await _saveActiveState();
     notifyListeners();
     return true;
+  }
+
+  Future<bool> _tryStartForegroundMonitoring({
+    required Destination destination,
+    required String prefix,
+    required DistanceUnit distanceUnit,
+  }) async {
+    final distance = Formatters.formatDistance(_remainingDistanceMeters, distanceUnit);
+    try {
+      return await _backgroundService.startForegroundMonitoring(
+        destinationName: destination.name,
+        destinationLat: destination.latitude,
+        destinationLng: destination.longitude,
+        radiusMeters: _radiusMeters,
+        prepWindowMinutes: _prepWindowMinutes,
+        initialStatusText: '$prefix ${destination.name} ($distance)',
+      );
+    } on Exception catch (error) {
+      debugPrint('Foreground monitoring failed to start: ${error.runtimeType}');
+      return false;
+    }
   }
 
   void _listenForLiveLocations() {
