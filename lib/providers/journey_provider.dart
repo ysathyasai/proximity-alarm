@@ -56,6 +56,7 @@ class JourneyProvider with ChangeNotifier {
 
   List<LatLng> _routePolyline = [];
   bool _isRoadRoute = false;
+  int _routeRequestId = 0;
 
   bool _hasTriggeredAlarmThisJourney = false;
   bool _hasTriggeredEarlyWarning = false;
@@ -263,6 +264,7 @@ class JourneyProvider with ChangeNotifier {
 
   void selectDestination(Destination dest) {
     _cancelSnooze();
+    _clearRoutePreview();
     _selectedDestination = dest;
     _radiusMeters = dest.radiusMeters;
     _status = JourneyStatus.configuring;
@@ -317,17 +319,29 @@ class JourneyProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  void _clearRoutePreview() {
+    _routeRequestId++;
+    _routePolyline = [];
+    _isRoadRoute = false;
+    _remainingDistanceMeters = 0;
+    _initialDistanceMeters = 0;
+    _estimatedArrivalMinutes = 0;
+  }
+
   Future<void> _calculateInitialRoute() async {
-    if (_currentPosition == null || _selectedDestination == null) return;
+    final origin = _currentPosition;
+    final destination = _selectedDestination?.latLng;
+    if (origin == null || destination == null) return;
 
-    final destLatLng = _selectedDestination!.latLng;
-    final directDist =
-        GeoUtils.calculateDistanceMeters(_currentPosition!, destLatLng);
-    _remainingDistanceMeters = directDist;
-    _initialDistanceMeters = directDist;
+    final requestId = ++_routeRequestId;
+    final directDistance = GeoUtils.calculateDistanceMeters(origin, destination);
+    _remainingDistanceMeters = directDistance;
+    _initialDistanceMeters = directDistance;
 
-    final routeResult =
-        await _routingService.getRoute(_currentPosition!, destLatLng);
+    final routeResult = await _routingService.getRoute(origin, destination);
+    // A previous destination or finished journey no longer owns this preview.
+    if (requestId != _routeRequestId) return;
+
     _routePolyline = routeResult.polylinePoints;
     _isRoadRoute = routeResult.isRoadRoute;
     _remainingDistanceMeters = routeResult.distanceMeters;
@@ -668,6 +682,7 @@ class JourneyProvider with ChangeNotifier {
   }
 
   Future<void> _finishJourney({required JourneyOutcome outcome}) async {
+    _routeRequestId++;
     _cancelSnooze();
     _locationSubscription?.cancel();
     _notificationUpdateTimer?.cancel();
@@ -761,15 +776,13 @@ class JourneyProvider with ChangeNotifier {
     _hasTriggeredAlarmThisJourney = false;
     _hasTriggeredEarlyWarning = false;
     _warningMessage = null;
-    _routePolyline = [];
-    _isRoadRoute = false;
-    _remainingDistanceMeters = 0.0;
-    _estimatedArrivalMinutes = 0;
+    _clearRoutePreview();
     notifyListeners();
   }
 
   @override
   void dispose() {
+    _routeRequestId++;
     _cancelSnooze();
     _serviceStatusSubscription?.cancel();
     _locationSubscription?.cancel();
