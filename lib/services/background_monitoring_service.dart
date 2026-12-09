@@ -87,6 +87,7 @@ class BackgroundMonitoringService {
             'Continuous location monitoring for public transit arrival alert.',
         channelImportance: NotificationChannelImportance.DEFAULT,
         priority: NotificationPriority.DEFAULT,
+        visibility: NotificationVisibility.VISIBILITY_PRIVATE,
       ),
       iosNotificationOptions: const IOSNotificationOptions(
         showNotification: true,

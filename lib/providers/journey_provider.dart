@@ -657,11 +657,7 @@ class JourneyProvider with ChangeNotifier {
     );
 
     // 2. Display urgent full screen alarm notification
-    final distStr = Formatters.formatDistance(_remainingDistanceMeters, _distanceUnit);
-    await _notificationService.showAlarmNotification(
-      destinationName: _selectedDestination?.name ?? 'Destination',
-      distanceFormatted: distStr,
-    );
+    await _notificationService.showAlarmNotification();
 
     // 3. Update background ongoing service notification
     await _refreshNotification();

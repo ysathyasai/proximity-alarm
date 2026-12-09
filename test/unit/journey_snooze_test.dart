@@ -66,10 +66,7 @@ class _Notifications extends Fake implements NotificationService {
   Stream<String?> get actionStream => const Stream.empty();
 
   @override
-  Future<void> showAlarmNotification({
-    required String destinationName,
-    required String distanceFormatted,
-  }) async {
+  Future<void> showAlarmNotification() async {
     shown++;
   }
 
