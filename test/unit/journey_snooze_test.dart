@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:proximity_alarm/core/constants/app_constants.dart';
 import 'package:proximity_alarm/data/models/destination.dart';
+import 'package:proximity_alarm/data/models/journey.dart';
 import 'package:proximity_alarm/data/repositories/local_storage_repository.dart';
 import 'package:proximity_alarm/providers/journey_provider.dart';
 import 'package:proximity_alarm/services/alarm_service.dart';
@@ -38,6 +39,7 @@ class _Location extends Fake implements LocationService {
 
 class _Alarm extends Fake implements AlarmService {
   int starts = 0;
+  int stops = 0;
   Completer<void>? delayedStop;
 
   @override
@@ -56,7 +58,10 @@ class _Alarm extends Fake implements AlarmService {
   }
 
   @override
-  Future<void> stopAlarm() async => await delayedStop?.future;
+  Future<void> stopAlarm() async {
+    stops++;
+    await delayedStop?.future;
+  }
 }
 
 class _Notifications extends Fake implements NotificationService {
@@ -202,6 +207,48 @@ void main() {
     dispose();
     await tester.pump(const Duration(minutes: 2));
     expect(alarm.starts, 1);
+  });
+
+  testWidgets('concurrent stop and dismiss complete one journey once', (
+    tester,
+  ) async {
+    await ring(tester);
+    alarm.delayedStop = Completer<void>();
+    final dismiss = provider.dismissAlarm();
+    final stop = provider.stopJourney(outcome: JourneyOutcome.cancelledByUser);
+    await tester.pump();
+    alarm.delayedStop!.complete();
+    await Future.wait([dismiss, stop]);
+
+    final history = await repository.loadJourneyHistory();
+    expect(alarm.stops, 1);
+    expect(provider.status, JourneyStatus.dismissed);
+    expect(history.single.outcome, JourneyOutcome.alarmTriggeredAndDismissed);
+    expect(history.single.alarmTriggered, isTrue);
+  });
+
+  testWidgets('stale stop is ignored but a later alarm can finish normally', (
+    tester,
+  ) async {
+    await ring(tester);
+    await provider.stopJourney(outcome: JourneyOutcome.cancelledByUser);
+    await provider.dismissAlarm();
+    await provider.stopJourney();
+
+    final first = await repository.loadJourneyHistory();
+    expect(first.single.outcome, JourneyOutcome.cancelledByUser);
+    expect(alarm.stops, 1);
+
+    provider.resetToIdle();
+    provider.testAlarmImmediately();
+    await tester.pump();
+    await provider.dismissAlarm();
+    final history = await repository.loadJourneyHistory();
+    expect(alarm.starts, 2);
+    expect(history.map((j) => j.outcome), [
+      JourneyOutcome.alarmTriggeredAndDismissed,
+      JourneyOutcome.cancelledByUser,
+    ]);
   });
 
   testWidgets('dismissing a snoozed alarm cancels its timer', (tester) async {

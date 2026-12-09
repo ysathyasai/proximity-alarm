@@ -37,6 +37,7 @@ class JourneyProvider with ChangeNotifier {
 
   JourneyStatus _status = JourneyStatus.idle;
   bool _startingJourney = false;
+  Future<void>? _journeyCompletion;
   Destination? _selectedDestination;
   double _radiusMeters = AppConstants.defaultRadiusMeters;
   int _prepWindowMinutes = AppConstants.defaultPrepWindowMinutes;
@@ -366,7 +367,10 @@ class JourneyProvider with ChangeNotifier {
 
   /// Starts live journey monitoring with Foreground Service & GPS tracking.
   Future<bool> startJourney({AppSettings? settings}) async {
-    if (_selectedDestination == null || _startingJourney || isJourneyActive) {
+    if (_selectedDestination == null ||
+        _startingJourney ||
+        _journeyCompletion != null ||
+        isJourneyActive) {
       return false;
     }
     _startingJourney = true;
@@ -629,7 +633,8 @@ class JourneyProvider with ChangeNotifier {
 
   /// Triggers the persistent, loud alarm and emergency notification.
   Future<void> _triggerAlarm({bool afterSnooze = false}) async {
-    if (_snoozeRequest != null ||
+    if (_journeyCompletion != null ||
+        _snoozeRequest != null ||
         (_hasTriggeredAlarmThisJourney && !afterSnooze)) {
       return;
     }
@@ -665,15 +670,15 @@ class JourneyProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  /// Dismisses active alarm and records journey completion.
+  /// Dismisses a ringing or snoozed alarm and records journey completion.
   Future<void> dismissAlarm() async {
-    _cancelSnooze();
-    await _alarmService.stopAlarm();
-    await _notificationService.cancelAlarmNotification();
-
-    _status = JourneyStatus.dismissed;
-    await _finishJourney(outcome: JourneyOutcome.alarmTriggeredAndDismissed);
-    notifyListeners();
+    final pending = _journeyCompletion;
+    if (pending != null) return pending;
+    if (!_hasTriggeredAlarmThisJourney) return;
+    return _completeJourneyOnce(
+      status: JourneyStatus.dismissed,
+      outcome: JourneyOutcome.alarmTriggeredAndDismissed,
+    );
   }
 
   void _cancelSnooze() {
@@ -684,7 +689,9 @@ class JourneyProvider with ChangeNotifier {
 
   /// Snoozes the current alarm for [minutes] before sounding it again.
   Future<void> snoozeAlarm([int? minutes]) async {
-    if (!isAlarmActive || _snoozeRequest != null) return;
+    if (!isAlarmActive || _snoozeRequest != null || _journeyCompletion != null) {
+      return;
+    }
     final request = Object();
     _snoozeRequest = request;
     final duration = Duration(minutes: minutes ?? _snoozeDurationMinutes);
@@ -712,18 +719,39 @@ class JourneyProvider with ChangeNotifier {
   /// Stops and completes journey cleanly.
   Future<void> stopJourney({
     JourneyOutcome outcome = JourneyOutcome.completedNormally,
+  }) =>
+      _completeJourneyOnce(
+        status: outcome == JourneyOutcome.cancelledByUser
+            ? JourneyStatus.cancelled
+            : JourneyStatus.idle,
+        outcome: outcome,
+      );
+
+  Future<void> _completeJourneyOnce({
+    required JourneyStatus status,
+    required JourneyOutcome outcome,
   }) async {
-    _cancelSnooze();
-    await _alarmService.stopAlarm();
-    await _notificationService.cancelAlarmNotification();
-    _simulationTimer?.cancel();
+    final pending = _journeyCompletion;
+    if (pending != null) return pending;
+    if (!isJourneyActive) return;
 
-    _status = outcome == JourneyOutcome.cancelledByUser
-        ? JourneyStatus.cancelled
-        : JourneyStatus.idle;
+    // Publish the pending operation before any platform work can yield.
+    final completion = Future<void>.microtask(() async {
+      _cancelSnooze();
+      _simulationTimer?.cancel();
+      await _alarmService.stopAlarm();
+      await _notificationService.cancelAlarmNotification();
 
-    await _finishJourney(outcome: outcome);
-    notifyListeners();
+      _status = status;
+      await _finishJourney(outcome: outcome);
+      notifyListeners();
+    });
+    _journeyCompletion = completion;
+    try {
+      await completion;
+    } finally {
+      _journeyCompletion = null;
+    }
   }
 
   Future<void> _finishJourney({required JourneyOutcome outcome}) async {
