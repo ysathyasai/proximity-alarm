@@ -275,4 +275,56 @@ void main() {
     expect(find.text('DISMISS ALARM'), findsOneWidget);
     expect(find.text('Snooze (5 m)'), findsOneWidget);
   });
+  testWidgets('alarm actions stay visible on a small screen at twice the text size', (tester) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    SharedPreferences.setMockInitialValues({});
+    final repository = await LocalStorageRepository.getInstance();
+    final journey = JourneyProvider(
+      locationService: LocationService(),
+      routingService: RoutingService(),
+      alarmService: AlarmService(),
+      notificationService: NotificationService(),
+      backgroundService: BackgroundMonitoringService(),
+      repository: repository,
+    );
+    addTearDown(journey.dispose);
+    journey.selectDestination(Destination(
+      name: 'Synthetic stop with a long destination name for the layout',
+      address: 'Synthetic road with a long address',
+      latitude: 0,
+      longitude: 0,
+    ));
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: journey),
+        ChangeNotifierProvider(create: (_) => SettingsProvider(repository)),
+      ],
+      child: MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: const AlarmScreen(),
+      ),
+    ));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    final dismiss = find.widgetWithText(FilledButton, 'DISMISS ALARM');
+    final snooze = find.widgetWithText(OutlinedButton, 'Snooze (5 m)');
+    final viewport = Offset.zero & const Size(320, 480);
+    expect(viewport.contains(tester.getCenter(dismiss)), isTrue);
+    expect(viewport.contains(tester.getCenter(snooze)), isTrue);
+    expect(dismiss.hitTestable(), findsOneWidget);
+    expect(snooze.hitTestable(), findsOneWidget);
+    expect(MediaQuery.textScalerOf(tester.element(dismiss)).scale(16), 32);
+  });
+
 }
