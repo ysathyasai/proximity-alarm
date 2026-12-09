@@ -52,7 +52,10 @@ class GeoUtils {
     double maxSpeedThresholdMetersPerSec = AppConstants.maxPlausibleTransitSpeedMetersPerSec,
   }) {
     // 1. Accuracy check: ignore inaccurate readings
-    if (accuracyMeters > maxAccuracyThreshold) {
+    if (!newPosition.isValid ||
+        !accuracyMeters.isFinite ||
+        accuracyMeters < 0 ||
+        accuracyMeters > maxAccuracyThreshold) {
       return false;
     }
 

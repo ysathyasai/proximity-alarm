@@ -106,6 +106,47 @@ void main() {
     expect(emitted, hasLength(1));
   });
 
+  testWidgets('invalid GPS data cannot displace a usable live fix', (
+    tester,
+  ) async {
+    setup(tester);
+    service.startTracking();
+    await tester.pump();
+    updates.success(_position(0, 0, 1)..['has_accuracy'] = true);
+    updates.success(_position(0.0001, 0, 2)..['has_accuracy'] = false);
+    updates.success(_position(0.0002, double.nan, 3));
+    updates.success(_position(0.0003, -1, 4));
+    updates.success(_position(double.nan, 8, 5));
+    updates.success(_position(181, 8, 6));
+    updates.success(_position(0.0001, 8, 7));
+    await tester.pump();
+
+    expect(failures, isEmpty);
+    expect(emitted.map((x) => x.position.longitude), [0.0, 0.0001]);
+    expect(service.lastValidReading?.position.longitude, 0.0001);
+  });
+
+  testWidgets(
+    'bad coordinates from either lookup are not returned for display',
+    (tester) async {
+      setup(tester);
+      stub(live: _position(0, 8, 0)..['latitude'] = 91.0);
+      expect(await service.getCurrentLocation(), isNull);
+      expect(service.lastValidReading, isNull);
+      stub(cached: _position(double.infinity, 8, 0));
+      expect(await service.getCurrentLocation(), isNull);
+    },
+  );
+
+  testWidgets('unmeasured accuracy is not trusted for a direct fix', (
+    tester,
+  ) async {
+    setup(tester);
+    stub(live: _position(0, 0, 0)..['has_accuracy'] = false);
+    expect((await service.getCurrentLocation())?.isAccurate, isFalse);
+    expect(service.lastValidReading, isNull);
+  });
+
   testWidgets('unavailable live and cached fixes return no reading', (
     tester,
   ) async {

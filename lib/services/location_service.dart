@@ -23,14 +23,16 @@ class LocationReading {
 
   factory LocationReading.fromPosition(Position pos) {
     final latLng = LatLng(pos.latitude, pos.longitude);
-    final bool accurate = pos.accuracy <= AppConstants.maxAcceptableGpsAccuracyMeters;
+    final accuracy = pos.hasAccuracy && pos.accuracy.isFinite && pos.accuracy >= 0
+        ? pos.accuracy
+        : double.infinity;
     return LocationReading(
       position: latLng,
-      accuracy: pos.accuracy,
-      speedMetersPerSec: pos.speed >= 0 ? pos.speed : 0.0,
-      heading: pos.heading >= 0 ? pos.heading : 0.0,
+      accuracy: accuracy,
+      speedMetersPerSec: pos.speed.isFinite && pos.speed >= 0 ? pos.speed : 0.0,
+      heading: pos.heading.isFinite && pos.heading >= 0 ? pos.heading : 0.0,
       timestamp: pos.timestamp,
-      isAccurate: accurate,
+      isAccurate: latLng.isValid && accuracy <= AppConstants.maxAcceptableGpsAccuracyMeters,
     );
   }
 }
@@ -61,6 +63,7 @@ class LocationService {
       );
 
       final reading = LocationReading.fromPosition(position);
+      if (!reading.position.isValid) return null;
       if (reading.isAccurate) {
         _lastValidReading = reading;
       }
@@ -70,7 +73,9 @@ class LocationService {
       // the speed check for subsequent GPS updates.
       try {
         final lastKnown = await Geolocator.getLastKnownPosition();
-        return lastKnown == null ? null : LocationReading.fromPosition(lastKnown);
+        if (lastKnown == null) return null;
+        final reading = LocationReading.fromPosition(lastKnown);
+        return reading.position.isValid ? reading : null;
       } on Exception {
         return null;
       }
@@ -99,19 +104,19 @@ class LocationService {
       locationSettings: locationSettings,
     ).listen(
       (Position position) {
-        final newLatLng = LatLng(position.latitude, position.longitude);
+        final reading = LocationReading.fromPosition(position);
+        if (!reading.isAccurate) return;
 
         // Check GPS accuracy and detect teleportation / improbable jumps
         final isValid = GeoUtils.isValidLocationUpdate(
-          newPosition: newLatLng,
-          accuracyMeters: position.accuracy,
+          newPosition: reading.position,
+          accuracyMeters: reading.accuracy,
           previousPosition: _lastValidReading?.position,
           previousTime: _lastValidReading?.timestamp,
           newTime: position.timestamp,
         );
 
         if (isValid) {
-          final reading = LocationReading.fromPosition(position);
           _lastValidReading = reading;
           _locationController.add(reading);
         }
