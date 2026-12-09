@@ -90,18 +90,29 @@ class LocalStorageRepository {
 
   // Journey History
   Future<List<Journey>> loadJourneyHistory() async {
-    final String? jsonStr = _prefs.getString(_keyJourneyHistory);
-    if (jsonStr == null) {
-      return [];
-    }
+    final raw = _prefs.get(_keyJourneyHistory);
+    if (raw is! String) return [];
+
+    final Object? decoded;
     try {
-      final List<dynamic> list = jsonDecode(jsonStr);
-      return list
-          .map((item) => Journey.fromJson(item as Map<String, dynamic>))
-          .toList();
-    } catch (_) {
+      decoded = jsonDecode(raw);
+    } on FormatException {
       return [];
     }
+    if (decoded is! List) return [];
+
+    final history = <Journey>[];
+    for (final item in decoded) {
+      if (item is! Map<String, dynamic>) continue;
+      try {
+        history.add(Journey.fromJson(item));
+      } on TypeError {
+        // Skip an incompatible record without losing its valid neighbors.
+      } on FormatException {
+        // Leave the original stored history untouched when reading.
+      }
+    }
+    return history;
   }
 
   Future<void> saveJourneyHistory(List<Journey> history) async {
