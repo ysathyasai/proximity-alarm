@@ -4,7 +4,7 @@
 
 # 🚨 Proximity Alarm — Location-Aware Transit & Arrival Alarm
 
-> **Select your destination. Set your alert boundary. Sleep peacefully on buses, trains, and metros. Never miss your stop again.**
+> **Select your destination and set an alert boundary for your trip.**
 
 <p align="center">
   <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.47.4-02569B?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter" /></a>
@@ -71,11 +71,11 @@ Every day, millions of commuters fall asleep on buses, commuter rail, subways, a
 
 ## 2. Core Value Proposition & Objectives
 
-- **Dual-Condition Arrival Detection:** Triggers reliably when entering a configurable physical geofence (500m to 10 km) **OR** when arrival time falls below your preparation window (2 to 30 minutes before ETA).
-- **Zero Accidental Oversleeping:** Employs Android's native `STREAM_ALARM` with `AndroidAudioFocus.gainTransientExclusive`, piercing through Silent mode, Do Not Disturb, and active media playback.
-- **Extreme Battery Efficiency:** Implements an adaptive 4-tier GPS throttling engine that reduces GPS battery consumption by up to 75% compared to continuous navigation apps.
+- **Dual-Condition Arrival Detection:** With a usable location fix, checks the selected radius or, when enabled, the ETA preparation window.
+- **Android Alarm Audio:** Requests alarm audio usage and audio focus. Audible alerts depend on Android settings and alarm volume.
+- **Adaptive Location Updates:** Adjusts location update settings by distance and monitoring profile. Battery savings have not been benchmarked here.
 - **Native System Clock Aesthetic:** Designed following the **Samsung One UI Clock** visual ergonomics — featuring smooth volume escalation, sound previews, tactile haptics, snooze presets, and an OLED Pitch Black theme.
-- **Fail-Safe Offline Resilience:** Operates with zero network dependency once a journey is started; geodesic Haversine fallbacks ensure alarms trigger even in cellular dead zones, underground tunnels, or remote highways.
+- **Offline Proximity Checks:** Direct-distance calculations can work without internet once a destination is saved. Monitoring still needs usable location fixes, which may be unavailable underground or in tunnels.
 
 ---
 
@@ -102,11 +102,11 @@ Every day, millions of commuters fall asleep on buses, commuter rail, subways, a
 ### 🖤 Pitch Black AMOLED (`#000000`) Mode
 - **Zero OLED Pixel Emission:** True `#000000` pitch black background, `#0C0C0C` card surfaces, and `#1E1E1E` subtle dividers.
 - **Night Nap Mode:** Ultra-dim minimalist dashboard showing only vital transit telemetry (distance, ETA, velocity, and live clock), completely eliminating cabin glare.
-- **80% Display Power Reduction:** Turns off active OLED pixels, extending phone battery life on long overnight journeys.
+- **Dark display:** Pure black can reduce the power used by black pixels on OLED screens. Actual display power depends on the device, brightness, and screen content.
 
 ### 🔄 Resilience & Transit Recovery
-- **Process Death Auto-Recovery:** Active journey coordinates, geofence radius, and target state persist to disk synchronously; if the OS terminates the app in low-memory situations, the active journey automatically restores upon reopening.
-- **Android Foreground Service:** Persistent low-overhead foreground service notification (`PRIORITY_LOW` with custom status text and action buttons).
+- **Restore on reopen:** The app can restore a saved active journey started less than 12 hours ago when you reopen it. It does not automatically start monitoring at boot. Reopen the app and confirm the journey is active after a restart.
+- **Android Foreground Service:** An ongoing notification shows when the location service is active.
 - **Offline OpenStreetMap Integration:** 10-query LRU address search cache and geodesic routing fallback.
 - **External Map Launcher:** One-tap action button opens the target coordinates in pre-downloaded offline Google Maps or device navigation.
 - **Interactive Transit Simulator:** Built-in "Simulate Approach" tool allows testing alarm triggers, vibration patterns, and audio escalation in seconds without boarding a bus.
@@ -161,8 +161,7 @@ Unlike standard dark modes that use dark grey (`#121212`) or slate (`#1E1E2E`), 
 | **Card Surface** | `#161B22` (Dark Charcoal) | **`#0C0C0C` (Subtle OLED Surface)** |
 | **Card Borders** | `#30363D` (Slate Grey) | **`#1E1E1E` (Low-Contrast Boundary)** |
 | **Text Primary** | `#FFFFFF` | **`#FFFFFF`** |
-| **OLED Battery Draw** | ~35% of peak white | **~5% to 8% of peak white** |
-| **Night Glare** | Noticeable ambient glow | **Completely imperceptible in dark cabins** |
+| **Night Glare** | Dark gray background | **Black background; bright text and icons remain visible** |
 
 ---
 
@@ -211,14 +210,14 @@ The following diagram illustrates the unidirectional data flow and hardware inte
 │  - Foreground Service (Notification Keep-Alive)                        │
 │  - JourneyProvider (State Machine & Telemetry Tracking)                │
 │  - GeoUtils (Haversine Distance & Moving Velocity ETA)                 │
-│  - Disk Persistence (Auto-Recovery across Process Death)               │
+│  - Saved trip state (restore when the app is reopened)                 │
 └───────────────────┬────────────────────────────────────────────────────┘
                     │ Geofence Hit OR ETA <= Buffer
                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                          ALARM ENGINE LAYER                            │
-│  - Android STREAM_ALARM (Bypasses Silent & DND)                        │
-│  - AndroidAudioFocus.gainTransientExclusive (Mutes Other Apps)         │
+│  - Android alarm audio (subject to system policy)                     │
+│  - Transient exclusive audio focus request                            │
 │  - Smooth Escalation Ramp (20% -> 100% Volume over 10s)                │
 │  - Hardware Vibration Loops (Pulse / Heartbeat / SOS)                  │
 │  - Lock-Screen Full-Screen Intent Notification                         │
@@ -278,27 +277,26 @@ The following diagram illustrates the unidirectional data flow and hardware inte
 
 ## 9. Hardware & Operating System Integrations
 
-### 1. Android Foreground Service & Doze Bypass
-Android 8.0+ (API 26+) restricts background location updates unless bound to a running foreground service. Proximity Alarm registers `flutter_foreground_task` with:
-- **Notification Channel:** High-importance transit alert channel with silent sound config to prevent notification spam.
-- **Service Type:** `foregroundServiceType="location"`.
-- **Wakelock:** CPU partial wake lock ensuring geofence math executes when the phone screen turns off.
+### 1. Android foreground monitoring
 
-### 2. Audio Focus & Silent Mode Bypass
-Alarms must cut through existing media without failing silently:
-- **Audio Stream:** Configured as `STREAM_ALARM` rather than `STREAM_MUSIC`. This guarantees the alarm sounds even when the user's media or ringer volume is completely muted.
-- **Audio Focus:** Requests `AndroidAudioFocus.gainTransientExclusive`, which instructs Android to temporarily pause all other audio output (e.g., Spotify, Audible, YouTube).
-- **Smooth Escalation:** To prevent cardiac shock, a progressive timer ramps volume from 20% to 100% over the configured ramp duration (default: 10s).
+The Android location foreground service uses an ongoing notification and can hold a wake lock during monitoring. That is not an exemption from device restrictions or a guarantee of location updates. The service does not start automatically at boot, and its manifest config stops it when its task is removed.
 
-### 3. Adaptive Battery Throttling
-Continuous GPS polling drains typical phone batteries in under 4 hours. Proximity Alarm employs a dynamic distance-based throttle:
+### 2. Alarm volume and Do Not Disturb
 
-| Distance to Destination | Polling Interval | Distance Filter | Power Consumption |
-| :--- | :--- | :--- | :--- |
-| **> 10,000 meters (> 10 km)** | Every 60 – 90 seconds | 250 meters | **Ultra-Low Battery Saver** |
-| **3,000 – 10,000 meters (3 – 10 km)** | Every 30 seconds | 100 meters | **Standard Transit** |
-| **1,000 – 3,000 meters (1 – 3 km)** | Every 15 seconds | 50 meters | **Approaching Mode** |
-| **< 1,000 meters (< 1 km)** | Continuous stream | 15 meters | **High-Precision Arrival** |
+The player requests Android alarm audio usage and transient audio focus. Media can pause if Android grants focus and the other app responds to it. The app does not override Do Not Disturb. Check alarm volume and which sounds are allowed in [Android's interruption settings](https://support.google.com/android/answer/9069335), then test alerts with your usual settings before relying on them.
+
+### 3. Adaptive location updates
+
+Each profile uses a movement threshold to request updates. These values describe configuration, not guaranteed delivery intervals or measured power use.
+
+| Distance remaining | Responsive | Balanced | Battery Saver |
+| :--- | ---: | ---: | ---: |
+| Over 10 km | 50 m | 100 m | 250 m |
+| Over 3 km, up to 10 km | 25 m | 50 m | 100 m |
+| Over 1 km, up to 3 km | 10 m | 15 m | 35 m |
+| Up to 1 km | 3 m | 5 m | 10 m |
+
+On Android, the requested update interval is 15 seconds for a filter of at least 100 m, 8 seconds for at least 35 m, and 3 seconds for smaller filters. Actual delivery depends on Android and available location fixes.
 
 ---
 
@@ -434,7 +432,7 @@ flutter build appbundle --release
 
 ## 13. Battery Optimization & OEM Killer Whitelist
 
-Certain Android smartphone manufacturers (Samsung, Xiaomi, OnePlus, Huawei) incorporate aggressive proprietary power-saving algorithms that terminate background services after 15–30 minutes of screen-off time. To ensure 100% reliable alarms on long journeys, follow these device-specific instructions:
+Background restrictions vary by phone and Android version. If tracking stops with the screen locked, these settings may help. They do not guarantee alarm delivery; test an alert on your phone before a longer trip.
 
 ### 1. Samsung Devices (One UI)
 1. Open **Settings → Apps → Proximity Alarm → Battery**.
@@ -516,7 +514,7 @@ Proximity Alarm is built on a strict **zero-telemetry, privacy-first architectur
   - `ACCESS_FINE_LOCATION`: Required to measure physical distance to your transit stop.
   - `ACCESS_BACKGROUND_LOCATION`: Required for Android to notify you while the phone is locked in your pocket.
   - `POST_NOTIFICATIONS`: Required on Android 13+ to display the ongoing transit status notification.
-  - `WAKE_LOCK`: Ensures your phone processor stays awake to compute proximity math while the screen is off.
+  - `WAKE_LOCK`: Allows the running foreground service to request a CPU wake lock.
   - `READ_EXTERNAL_STORAGE` / `READ_MEDIA_AUDIO`: Used exclusively when you explicitly select a custom alarm tone from your phone storage.
 
 ---
@@ -533,21 +531,21 @@ Proximity Alarm is built on a strict **zero-telemetry, privacy-first architectur
 <details>
 <summary><b>Will the alarm sound if my phone is on Silent or Do Not Disturb?</b></summary>
 <p>
-<b>Yes.</b> Proximity Alarm streams audio over Android's native <code>STREAM_ALARM</code> audio channel with <code>gainTransientExclusive</code> focus, which is specifically designed by Android to bypass Silent mode, DND mode, and pause background music.
+<b>It depends on your phone settings.</b> Set the alarm volume, check whether Do Not Disturb allows alarms, and test with the screen locked. Audio focus is a request, not an override of system policy.
 </p>
 </details>
 
 <details>
 <summary><b>What happens if my custom audio file is moved or deleted?</b></summary>
 <p>
-The alarm service includes a fail-safe fallback mechanism. If the chosen custom file cannot be accessed or loaded from storage, the app automatically switches to the built-in synthesized <code>radar.wav</code> tone, ensuring you are never left without a waking alert.
+If the custom file cannot be loaded, the app attempts to use the built-in <code>radar.wav</code> tone. Alarm volume and system settings still apply.
 </p>
 </details>
 
 <details>
 <summary><b>How much battery does the app consume on a 2-hour trip?</b></summary>
 <p>
-Thanks to the adaptive 4-tier GPS throttling engine, typical battery consumption is between <b>3% and 6%</b> for a 2-hour commute, compared to 18–25% for continuous turn-by-turn navigation apps. In Pitch Black OLED mode, screen power consumption is minimized further.
+No controlled two-hour benchmark is published here. Location availability, monitoring profile, screen use, and device power settings affect actual consumption.
 </p>
 </details>
 
@@ -588,5 +586,5 @@ This project is licensed under the **MIT License** — see the [LICENSE](LICENSE
 
 <p align="center">
   <b>Built with ❤️ for commuters, students, and travelers everywhere.</b><br>
-  Never miss your stop again.
+  Set an alert for your destination.
 </p>
