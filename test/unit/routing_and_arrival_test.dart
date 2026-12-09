@@ -1,3 +1,5 @@
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:proximity_alarm/core/utils/geo_utils.dart';
@@ -7,19 +9,43 @@ import 'package:proximity_alarm/services/routing_service.dart';
 
 void main() {
   group('Routing & Arrival Engine Tests', () {
-    test('Routing fallback produces geodesic line when offline or failed', () async {
-      // RoutingService with a mock or default client that falls back on bad host
-      final routingService = RoutingService();
-      const origin = LatLng(13.0827, 80.2754);
-      const dest = LatLng(13.0784, 80.2606);
+    for (final offline in <String, Future<http.Response> Function(http.Request)>{
+      'service unavailable': (_) async => http.Response('', 503),
+      'network failure': (request) async =>
+          throw http.ClientException('synthetic offline error', request.url),
+    }.entries) {
+      test('road route recovers after ${offline.key}', () async {
+        var requests = 0;
+        final client = MockClient((request) {
+          requests++;
+          if (requests == 1) return offline.value(request);
+          return Future.value(http.Response(
+            '{"routes":[{"distance":1750,"duration":150,'
+            '"geometry":{"coordinates":[[0,0],[0.02,0.02]]}}]}',
+            200,
+          ));
+        });
+        addTearDown(client.close);
+        final routingService = RoutingService(client: client);
+        const origin = LatLng(0, 0);
+        const dest = LatLng(0.02, 0.02);
 
-      final result = await routingService.getRoute(origin, dest);
+        final approximate = await routingService.getRoute(origin, dest);
+        expect(approximate.isRoadRoute, isFalse);
+        expect(approximate.polylinePoints, [origin, dest]);
+        expect(approximate.distanceMeters, greaterThan(0));
+        expect(approximate.durationMinutes, greaterThan(0));
 
-      // Verify that RouteResult is returned regardless of internet availability
-      expect(result.distanceMeters, greaterThan(0));
-      expect(result.polylinePoints.length, greaterThanOrEqualTo(2));
-      expect(result.durationMinutes, greaterThan(0));
-    });
+        final recovered = await routingService.getRoute(origin, dest);
+        expect(recovered.isRoadRoute, isTrue);
+        expect(recovered.distanceMeters, 1750);
+        expect(recovered.durationMinutes, 3);
+        expect(requests, 2);
+
+        expect(await routingService.getRoute(origin, dest), same(recovered));
+        expect(requests, 2, reason: 'A successful road route is still cached');
+      });
+    }
 
     test('Single-trigger invariant: alarm only fires at most once per journey', () {
       // Simulating the state transition machine of JourneyProvider
