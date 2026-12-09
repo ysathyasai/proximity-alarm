@@ -66,14 +66,14 @@ class LocationService {
       }
       return reading;
     } catch (_) {
-      // Fallback to last known position if immediate fix times out
-      final lastKnown = await Geolocator.getLastKnownPosition();
-      if (lastKnown != null) {
-        final reading = LocationReading.fromPosition(lastKnown);
-        _lastValidReading = reading;
-        return reading;
+      // A cached fix can be displayed, but only live fixes should anchor
+      // the speed check for subsequent GPS updates.
+      try {
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        return lastKnown == null ? null : LocationReading.fromPosition(lastKnown);
+      } on Exception {
+        return null;
       }
-      return null;
     }
   }
 
