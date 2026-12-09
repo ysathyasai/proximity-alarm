@@ -6,8 +6,9 @@ import 'package:vibration/vibration.dart';
 import '../core/constants/app_constants.dart';
 
 class AlarmService {
-  final AudioPlayer _audioPlayer = AudioPlayer();
+  final AudioPlayer _audioPlayer;
   bool _isAlarmPlaying = false;
+  int _alarmGeneration = 0;
   bool _hasVibrator = false;
   Timer? _previewTimer;
   Timer? _escalationTimer;
@@ -18,13 +19,16 @@ class AlarmService {
   bool get isAlarmPlaying => _isAlarmPlaying;
   String? get currentlyPreviewingSoundId => _currentlyPreviewingSoundId;
 
-  AlarmService() {
-    _initAudio();
+  AlarmService({
+    AudioPlayer? audioPlayer,
+    Future<bool> Function() hasVibrator = Vibration.hasVibrator,
+  }) : _audioPlayer = audioPlayer ?? AudioPlayer() {
+    _initAudio(hasVibrator);
   }
 
-  Future<void> _initAudio() async {
+  Future<void> _initAudio(Future<bool> Function() hasVibrator) async {
     try {
-      _hasVibrator = await Vibration.hasVibrator();
+      _hasVibrator = await hasVibrator();
 
       // Configure Android audio context for STREAM_ALARM (bypasses silent mode & pauses media)
       await AudioPlayer.global.setAudioContext(
@@ -58,15 +62,20 @@ class AlarmService {
   }) async {
     if (_isAlarmPlaying) return; // Prevent duplicate playback
     _isAlarmPlaying = true;
+    final generation = ++_alarmGeneration;
+    bool isCurrent() => _isAlarmPlaying && generation == _alarmGeneration;
 
     // Stop any preview
     _stopPreview();
 
     final boundedTargetVolume = targetVolume.clamp(0.1, 1.0);
 
+    if (!isCurrent()) return;
     try {
       await _audioPlayer.stop();
+      if (!isCurrent()) return;
       await _audioPlayer.setReleaseMode(ReleaseMode.loop);
+      if (!isCurrent()) return;
 
       Source audioSource;
       if (soundId == AppConstants.soundCustom &&
@@ -82,12 +91,16 @@ class AlarmService {
         audioSource = AssetSource(cleanPath);
       }
 
-      if (volumeEscalation && volumeRampSeconds > 0) {
-        // Start gently at 25% of target volume and escalate to target over volumeRampSeconds
-        double currentVol = boundedTargetVolume * 0.25;
-        await _audioPlayer.setVolume(currentVol);
-        await _audioPlayer.play(audioSource);
+      final rampVolume = volumeEscalation && volumeRampSeconds > 0;
+      // Start gently when escalating; otherwise play at the target volume.
+      double currentVol =
+          rampVolume ? boundedTargetVolume * 0.25 : boundedTargetVolume;
+      await _audioPlayer.setVolume(currentVol);
+      if (!isCurrent()) return;
+      await _audioPlayer.play(audioSource);
+      if (!isCurrent()) return;
 
+      if (rampVolume) {
         final totalSteps = (volumeRampSeconds / 2.0).ceil().clamp(2, 20);
         final volStep = (boundedTargetVolume - currentVol) / totalSteps;
         final stepIntervalMs = (volumeRampSeconds * 1000 ~/ totalSteps);
@@ -96,7 +109,7 @@ class AlarmService {
         _escalationTimer = Timer.periodic(
           Duration(milliseconds: stepIntervalMs),
           (timer) {
-            if (!_isAlarmPlaying) {
+            if (!isCurrent()) {
               timer.cancel();
               return;
             }
@@ -110,28 +123,31 @@ class AlarmService {
             }
           },
         );
-      } else {
-        await _audioPlayer.setVolume(boundedTargetVolume);
-        await _audioPlayer.play(audioSource);
       }
     } catch (_) {
+      if (!isCurrent()) return;
       // Primary playback failed (e.g. invalid custom audio codec or missing file)
       // Fail-safe fallback: immediately trigger built-in synthesized radar tone
       try {
         await _audioPlayer.stop();
+        if (!isCurrent()) return;
         await _audioPlayer.setReleaseMode(ReleaseMode.loop);
+        if (!isCurrent()) return;
         await _audioPlayer.setVolume(boundedTargetVolume);
+        if (!isCurrent()) return;
         await _audioPlayer.play(AssetSource('sounds/radar.wav'));
       } catch (_) {
         // Audio device unrecoverable
       }
     }
 
+    if (!isCurrent()) return;
+
     // Auto-dismiss timeout (prevents battery drain if device is left unattended)
     if (maxDurationMinutes > 0) {
       _autoDismissTimer?.cancel();
       _autoDismissTimer = Timer(Duration(minutes: maxDurationMinutes), () {
-        if (_isAlarmPlaying) {
+        if (isCurrent()) {
           stopAlarm();
           onAutoDismiss?.call();
         }
@@ -145,6 +161,7 @@ class AlarmService {
       try {
         final (pattern, intensities) = _getVibrationPatternData(vibrationPattern);
         final bool hasCustom = await Vibration.hasCustomVibrationsSupport();
+        if (!isCurrent()) return;
         if (hasCustom && intensities.isNotEmpty) {
           await Vibration.vibrate(
             pattern: pattern,
@@ -160,6 +177,7 @@ class AlarmService {
           await Vibration.vibrate(duration: 1000, repeat: 0);
         }
       } catch (_) {
+        if (!isCurrent()) return;
         try {
           await Vibration.vibrate(duration: 1000, repeat: 0);
         } catch (_) {}
@@ -184,6 +202,7 @@ class AlarmService {
 
   /// Stops audio and vibration immediately.
   Future<void> stopAlarm() async {
+    final generation = ++_alarmGeneration;
     _isAlarmPlaying = false;
     _stopPreview();
     _escalationTimer?.cancel();
@@ -194,7 +213,7 @@ class AlarmService {
     } catch (_) {}
 
     try {
-      if (_hasVibrator) {
+      if (_hasVibrator && generation == _alarmGeneration) {
         await Vibration.cancel();
       }
     } catch (_) {}
