@@ -68,6 +68,7 @@ class JourneyProvider with ChangeNotifier {
   Timer? _notificationUpdateTimer;
   Timer? _simulationTimer;
   Timer? _snoozeTimer;
+  Object? _snoozeRequest;
 
   JourneyProvider({
     required LocationService locationService,
@@ -260,6 +261,7 @@ class JourneyProvider with ChangeNotifier {
   }
 
   void selectDestination(Destination dest) {
+    _cancelSnooze();
     _selectedDestination = dest;
     _radiusMeters = dest.radiusMeters;
     _status = JourneyStatus.configuring;
@@ -364,7 +366,7 @@ class JourneyProvider with ChangeNotifier {
     _hasTriggeredEarlyWarning = false;
     _journeyStartTime = DateTime.now();
     _alarmTriggeredAt = null;
-    _snoozeTimer?.cancel();
+    _cancelSnooze();
     _warningMessage = null;
 
     if (settings != null) {
@@ -536,11 +538,15 @@ class JourneyProvider with ChangeNotifier {
   }
 
   /// Triggers the persistent, loud alarm and emergency notification.
-  Future<void> _triggerAlarm() async {
-    if (_hasTriggeredAlarmThisJourney) return;
+  Future<void> _triggerAlarm({bool afterSnooze = false}) async {
+    if (_snoozeRequest != null ||
+        (_hasTriggeredAlarmThisJourney && !afterSnooze)) {
+      return;
+    }
+    if (!_hasTriggeredAlarmThisJourney) {
+      _alarmTriggeredAt = DateTime.now();
+    }
     _hasTriggeredAlarmThisJourney = true;
-    _alarmTriggeredAt = DateTime.now();
-    _snoozeTimer?.cancel();
     _status = JourneyStatus.alarmActive;
 
     final appSettings = await _repository.loadSettings();
@@ -575,7 +581,7 @@ class JourneyProvider with ChangeNotifier {
 
   /// Dismisses active alarm and records journey completion.
   Future<void> dismissAlarm() async {
-    _snoozeTimer?.cancel();
+    _cancelSnooze();
     await _alarmService.stopAlarm();
     await _notificationService.cancelAlarmNotification();
 
@@ -584,29 +590,44 @@ class JourneyProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  /// Snoozes alarm for [minutes] then triggers again.
-  Future<void> snoozeAlarm([int? minutes]) async {
-    final int duration = minutes ?? _snoozeDurationMinutes;
+  void _cancelSnooze() {
+    _snoozeRequest = null;
     _snoozeTimer?.cancel();
-    await _alarmService.stopAlarm();
-    await _notificationService.cancelAlarmNotification();
+    _snoozeTimer = null;
+  }
+
+  /// Snoozes the current alarm for [minutes] before sounding it again.
+  Future<void> snoozeAlarm([int? minutes]) async {
+    if (!isAlarmActive || _snoozeRequest != null) return;
+    final request = Object();
+    _snoozeRequest = request;
+    final duration = Duration(minutes: minutes ?? _snoozeDurationMinutes);
+
+    try {
+      await _alarmService.stopAlarm();
+      if (!identical(_snoozeRequest, request)) return;
+      await _notificationService.cancelAlarmNotification();
+    } catch (_) {
+      if (identical(_snoozeRequest, request)) _cancelSnooze();
+      rethrow;
+    }
+    if (!identical(_snoozeRequest, request)) return;
 
     _status = JourneyStatus.approaching;
-    _hasTriggeredAlarmThisJourney = false; // Allow trigger again after snooze
-    notifyListeners();
-
-    _snoozeTimer = Timer(Duration(minutes: duration), () {
-      if (isJourneyActive && !_hasTriggeredAlarmThisJourney) {
-        _triggerAlarm();
-      }
+    // Retain the first alarm in history. Only this timer may ring it again.
+    _snoozeTimer = Timer(duration, () {
+      if (!identical(_snoozeRequest, request)) return;
+      _cancelSnooze();
+      if (isJourneyActive) _triggerAlarm(afterSnooze: true);
     });
+    notifyListeners();
   }
 
   /// Stops and completes journey cleanly.
   Future<void> stopJourney({
     JourneyOutcome outcome = JourneyOutcome.completedNormally,
   }) async {
-    _snoozeTimer?.cancel();
+    _cancelSnooze();
     await _alarmService.stopAlarm();
     await _notificationService.cancelAlarmNotification();
     _simulationTimer?.cancel();
@@ -620,7 +641,7 @@ class JourneyProvider with ChangeNotifier {
   }
 
   Future<void> _finishJourney({required JourneyOutcome outcome}) async {
-    _snoozeTimer?.cancel();
+    _cancelSnooze();
     _locationSubscription?.cancel();
     _notificationUpdateTimer?.cancel();
     _locationService.stopTracking();
@@ -707,7 +728,7 @@ class JourneyProvider with ChangeNotifier {
   }
 
   void resetToIdle() {
-    _snoozeTimer?.cancel();
+    _cancelSnooze();
     _status = JourneyStatus.idle;
     _selectedDestination = null;
     _hasTriggeredAlarmThisJourney = false;
@@ -722,7 +743,7 @@ class JourneyProvider with ChangeNotifier {
 
   @override
   void dispose() {
-    _snoozeTimer?.cancel();
+    _cancelSnooze();
     _serviceStatusSubscription?.cancel();
     _locationSubscription?.cancel();
     _notificationUpdateTimer?.cancel();
