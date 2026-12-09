@@ -10,8 +10,7 @@
   <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.47.4-02569B?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter" /></a>
   <a href="https://dart.dev"><img src="https://img.shields.io/badge/Dart-3.13.3-0175C2?style=for-the-badge&logo=dart&logoColor=white" alt="Dart" /></a>
   <a href="https://developer.android.com"><img src="https://img.shields.io/badge/Android-API%2024%2B%20(7.0%20--%2015)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" /></a>
-  <a href="https://github.com/ysathyasai/proximity-alarm"><img src="https://img.shields.io/badge/Tests-30%2F30%20Passed%20(100%25)-success?style=for-the-badge&logo=checkmarx&logoColor=white" alt="Tests" /></a>
-  <a href="https://github.com/ysathyasai/proximity-alarm"><img src="https://img.shields.io/badge/Analysis-0%20Issues%20(Clean)-brightgreen?style=for-the-badge&logo=dart&logoColor=white" alt="Analysis" /></a>
+  <a href="https://github.com/ysathyasai/proximity-alarm/actions/workflows/flutter-tests.yml"><img src="https://github.com/ysathyasai/proximity-alarm/actions/workflows/flutter-tests.yml/badge.svg?branch=main" alt="Flutter checks" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="License" /></a>
 </p>
 
@@ -177,7 +176,7 @@ Unlike standard dark modes that use dark grey (`#121212`) or slate (`#1E1E2E`), 
 | **Audio** | **AudioPlayers** | `6.8.1` | Native Android `STREAM_ALARM` audio playback with exclusive audio focus request. |
 | **Storage Picker** | **File Picker** | `13.4.0` | Secure OS-level document picker for custom user audio files (`.mp3`, `.wav`, `.m4a`). |
 | **Mapping** | **Flutter Map + LatLong2** | `8.3.2` | Fast vector/raster tile rendering with custom geofence overlays and route polylines. |
-| **Geocoding** | **OSM Nominatim API** | REST | Location-biased reverse geocoding with 1-second request rate limiting. |
+| **Geocoding** | **OSM Nominatim API** | REST | Public place search and reverse geocoding. See [network and release limits](#16-privacy--permissions-governance). |
 | **Routing** | **OSRM Demo API** | REST | Road-following route geometry with Haversine geodesic fallback for offline journeys. |
 | **Notifications** | **Flutter Local Notifications**| `22.3.3` | Heads-up alerts and Android full-screen intent lock-screen alarm triggers. |
 | **Haptics** | **Vibration** | `3.2.1` | Native hardware vibration patterns (SOS, heartbeat, continuous pulse). |
@@ -400,33 +399,23 @@ Every aspect of Proximity Alarm is fully customizable by the user:
 
 ## 12. Production Release Builds & Size Optimization
 
-### Why was the Debug APK ~195 MB?
-When developing in Flutter, running `flutter build apk --debug` generates a monolithic diagnostic package:
-1. **4 Architectures Combined:** Contains uncompressed native binaries for 4 distinct CPU architectures (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and Vulkan GPU validation libraries (**121.67 MB** uncompressed).
-2. **Dart JIT VM & AST Kernel Bytecode:** Contains `kernel_blob.bin` (**76.93 MB**), which bundles the full Dart compiler and abstract syntax tree for hot-reload support.
-3. **Multi-Dex Debug Instrumentation:** Includes 18 multi-dex chunk archives for runtime stack tracing.
+The APKs on the [v1.0.0 release](https://github.com/ysathyasai/proximity-alarm/releases/tag/v1.0.0) are historical artifacts. They do not contain later fixes on `main`. These sizes are downloads, not installed sizes.
 
-### Production Release Optimization (20.7 MB)
-By running Ahead-Of-Time (AOT) compilation with native ABI splitting and R8 bytecode shrinking:
-- `kernel_blob.bin` is completely stripped; Dart code compiles directly to machine code (`libapp.so`).
-- Icon fonts are tree-shaken, discarding 99.2% of unused font glyphs.
-- R8 strips dead classes, debug symbols, and redundant Android framework overhead.
+| APK | Architecture | Download size |
+| :--- | :--- | ---: |
+| `app-arm64-v8a-release.apk` | ARM 64-bit | 20.7 MiB |
+| `app-armeabi-v7a-release.apk` | ARM 32-bit | 18.3 MiB |
+| `app-x86_64-release.apk` | x86 64-bit | 22.2 MiB |
+| `app-release.apk` | Universal | 56.3 MiB |
 
-| Target Architecture | Package File | APK Size | Device Compatibility |
-| :--- | :--- | :--- | :--- |
-| **ARM 64-bit (Recommended)** | `app-arm64-v8a-release.apk` | **20.7 MB** | 99% of modern Android smartphones |
-| **ARM 32-bit** | `app-armeabi-v7a-release.apk` | **18.3 MB** | Budget & legacy 32-bit Android phones |
-| **x86_64** | `app-x86_64-release.apk` | **22.1 MB** | Android Studio Emulators & ChromeOS |
+For a local Android build, use the [developer setup](#14-installation--developer-quick-start), then run:
 
-### Build Commands
 ```bash
-# Generate split-per-ABI production release APKs
 flutter build apk --release --split-per-abi
-
-# Generate Google Play App Bundle (AAB) for store distribution
 flutter build appbundle --release
 ```
-*Generated output path:* `build/app/outputs/flutter-apk/`
+
+Split APKs go under `build/app/outputs/flutter-apk/`. The checked-in [Gradle config](android/app/build.gradle.kts) uses debug signing for the release build type. Set up release signing separately before distributing a build. The test workflow does not build or publish packages.
 
 ---
 
@@ -458,61 +447,49 @@ Tap the **Battery Shield** icon in the top app bar of Proximity Alarm at any tim
 
 ## 14. Installation & Developer Quick Start
 
-### Prerequisites
-- [Flutter SDK](https://docs.flutter.dev/get-started/install) (`>= 3.13.0`, tested on `3.47.4`)
-- [Dart SDK](https://dart.dev/get-dart) (`>= 3.1.0`, tested on `3.13.3`)
-- [Android Studio](https://developer.android.com/studio) or Android SDK Platform Tools (API 24 to 34)
-- Java Development Kit (JDK 17+)
-
-### Step-by-Step Setup
+Use [Flutter 3.47.4](https://docs.flutter.dev/install/archive) with its bundled Dart 3.13.3 to match the GitHub workflow. Android builds also need the [Android toolchain](https://developer.android.com/studio) and JDK 17. The app declares a minimum Android API of 24; that minimum does not mean every device at or above it has been tested.
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/ysathyasai/proximity-alarm.git
 cd proximity-alarm
-
-# 2. Fetch Flutter packages
-flutter pub get
-
-# 3. Verify static analysis (Zero issues expected)
-flutter analyze
-
-# 4. Run automated unit and widget test suite (30/30 passed)
-flutter test
-
-# 5. Connect an Android phone or launch an emulator, then run
-flutter run
+flutter --no-version-check --version
+flutter --no-version-check pub get --enforce-lockfile
+flutter --no-version-check test --no-pub --reporter expanded
+git diff --exit-code -- pubspec.lock
 ```
+
+To try the app on an Android device or emulator after setup, connect it and run `flutter run`. [Flutter checks](.github/workflows/flutter-tests.yml) run on pull requests and pushes to `main` with read-only permissions.
 
 ---
 
 ## 15. Automated Testing & Verification Suite
 
-Proximity Alarm maintains a strict **100% test pass rate** with 30 comprehensive unit and widget tests:
+The [GitHub test workflow](https://github.com/ysathyasai/proximity-alarm/actions/workflows/flutter-tests.yml) verifies the Flutter archive checksum, installs dependencies from the committed lockfile, and runs the unit and widget tests. Use the workflow run for the specific commit you are reviewing rather than treating the badge as a release certification.
 
-```bash
-flutter test
-```
+| Coverage | Where to look |
+| :--- | :--- |
+| Location filtering, ETA, and routing retries | [Unit tests](test/unit/) |
+| Alarm startup, cancellation, snooze, and saved-trip recovery | [Journey tests](test/unit/journey_startup_test.dart) and [snooze tests](test/unit/journey_snooze_test.dart) |
+| Small-screen alarm controls and the Maps shortcut preference | [Widget tests](test/widget_test.dart) |
 
-### Test Breakdown
+Tests use synthetic locations and mocked platform calls. A green run does not verify Android audio, vibration, lock-screen notifications, or how the app behaves under a phone's battery settings. Before relying on a build for a real trip, note the device, OS and build commit, then test while awake:
 
-| Test Suite | File | Tests | Validations Performed |
-| :--- | :--- | :--- | :--- |
-| **Geospatial Math** | `test/unit/geo_utils_test.dart` | 9 | Haversine distance accuracy, bearing computation, GPS horizontal accuracy filtering (>65m rejected), velocity jump filtering (>250 km/h rejected), transit ETA calculation with stationary fallback, metric and imperial formatters. |
-| **Data & Storage** | `test/unit/models_and_storage_test.dart` | 8 | Destination, Journey, and AppSettings JSON serialization/deserialization, duplicate coordinates detection, 10-entry LRU search cache eviction, active journey persistence and auto-recovery across app restarts. |
-| **Routing & Arrival** | `test/unit/routing_and_arrival_test.dart` | 7 | OSRM road geometry parsing, geodesic straight-line fallback during network loss, geofence trigger boundary evaluation, single-trigger invariant (alarm rings at most once per journey), and snooze/dismiss state transitions. |
-| **Widget UI** | `test/widget_test.dart` | 6 | Home screen rendering and active trip banner, Samsung One UI Settings screen controls and sliders, Active Journey tracking screen with OLED Night Nap mode, and Samsung Clock Alarm ringing screen with ripple animations. |
+1. Start a test journey and check that the ongoing notification appears. Deny location or notification permission separately and verify that the app does not report successful monitoring when startup fails.
+2. Confirm the alarm and vibration with the screen locked, using your usual volume and Do Not Disturb settings. Check that Snooze waits the selected interval and Dismiss stops the alert.
+3. Turn off location during a test journey and verify the warning. Restore location and check that a usable fix updates the display. Test Wi-Fi or mobile data loss separately; losing internet is not the same as losing GPS.
+4. Close and reopen the app with a recent saved journey. Confirm monitoring is active before relying on it. After a reboot, reopen the app and check again; the service does not start at boot.
 
 ---
 
 ## 16. Privacy & Permissions Governance
 
-Proximity Alarm is built on a strict **zero-telemetry, privacy-first architecture**:
-- **No Analytics or Trackers:** No Firebase Analytics, Google Analytics, telemetry libraries, or third-party tracking SDKs are included.
-- **100% On-Device Storage:** All saved destinations, journey history logs, and user configurations are stored locally on your device via `SharedPreferences`.
+- **Local history and settings:** Saved destinations, journey history, and settings use on-device `SharedPreferences`.
+- **Network requests:** Place search and reverse geocoding use Nominatim, road routes use OSRM, and the map requests OpenStreetMap tiles. Those services receive the queries or coordinates needed for the feature. Do not use sensitive search text in shared test evidence.
+- **Known release issue:** The existing typeahead calls the public Nominatim endpoint, whose [usage policy](https://operations.osmfoundation.org/policies/nominatim/) prohibits autocomplete. Resolve this before distributing a build that uses public place search.
+- **Notifications:** The urgent notification omits the stop and distance. The app asks Android to conceal sensitive notification content on secure lock screens; actual visibility depends on system settings. This does not hide the app's full-screen alarm UI.
 - **Permissions Explained:**
   - `ACCESS_FINE_LOCATION`: Required to measure physical distance to your transit stop.
-  - `ACCESS_BACKGROUND_LOCATION`: Required for Android to notify you while the phone is locked in your pocket.
+  - `ACCESS_BACKGROUND_LOCATION`: Requested when needed for background location access. Permission alone does not guarantee monitoring or notifications.
   - `POST_NOTIFICATIONS`: Required on Android 13+ to display the ongoing transit status notification.
   - `WAKE_LOCK`: Allows the running foreground service to request a CPU wake lock.
   - `READ_EXTERNAL_STORAGE` / `READ_MEDIA_AUDIO`: Used exclusively when you explicitly select a custom alarm tone from your phone storage.
@@ -524,7 +501,7 @@ Proximity Alarm is built on a strict **zero-telemetry, privacy-first architectur
 <details>
 <summary><b>Does Proximity Alarm require an internet connection during the trip?</b></summary>
 <p>
-<b>No.</b> Internet connectivity is only used to search for new addresses and download initial road routing geometries. Once you tap "Start Journey", Proximity Alarm computes all distance calculations using your device's built-in GPS hardware and mathematical Haversine formulas offline.
+Direct-distance alerts can work offline once you have selected a destination and the device has a usable location fix. Place search, road routes, and map tiles can need an internet connection.
 </p>
 </details>
 
@@ -553,23 +530,7 @@ No controlled two-hour benchmark is published here. Location availability, monit
 
 ## 18. Contributing Guidelines
 
-Contributions, feature requests, and bug reports are welcome!
-
-1. **Fork the Repository:** Click the "Fork" button at the top right of this page.
-2. **Create a Feature Branch:**
-   ```bash
-   git checkout -b feature/amazing-feature
-   ```
-3. **Ensure Code Quality:**
-   ```bash
-   flutter analyze   # Must report 0 issues
-   flutter test      # Must pass 100% of tests
-   ```
-4. **Commit Your Changes:**
-   ```bash
-   git commit -m "feat: add amazing transit feature"
-   ```
-5. **Open a Pull Request:** Submit your PR against the `main` branch with a clear description of the feature or bug fix.
+Open pull requests against `main`. Describe what changed, how you reproduced the issue, and which tests you ran. Use [the locked test commands](#14-installation--developer-quick-start). For Android behavior, include the tested device, OS, relevant permissions, and whether the screen was locked. Use synthetic destinations and leave out personal addresses and coordinates.
 
 ---
 
