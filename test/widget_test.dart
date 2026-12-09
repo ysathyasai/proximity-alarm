@@ -10,6 +10,7 @@ import 'package:proximity_alarm/presentation/screens/active_journey_screen.dart'
 import 'package:proximity_alarm/presentation/screens/alarm_screen.dart';
 import 'package:proximity_alarm/presentation/screens/home_screen.dart';
 import 'package:proximity_alarm/presentation/screens/settings_screen.dart';
+import 'package:proximity_alarm/presentation/widgets/proximity_map.dart';
 import 'package:proximity_alarm/providers/journey_history_provider.dart';
 import 'package:proximity_alarm/providers/journey_provider.dart';
 import 'package:proximity_alarm/providers/saved_destinations_provider.dart';
@@ -146,6 +147,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final repository = LocalStorageRepository(prefs);
+    final settings = SettingsProvider(repository);
+    addTearDown(settings.dispose);
 
     final journeyProvider = JourneyProvider(
       locationService: LocationService(),
@@ -168,7 +171,7 @@ void main() {
     await tester.pumpWidget(
       MultiProvider(
         providers: [
-          ChangeNotifierProvider(create: (_) => SettingsProvider(repository)),
+          ChangeNotifierProvider.value(value: settings),
           ChangeNotifierProvider(create: (_) => SavedDestinationsProvider(repository)),
           ChangeNotifierProvider(create: (_) => JourneyHistoryProvider(repository)),
           ChangeNotifierProvider.value(value: journeyProvider),
@@ -182,6 +185,23 @@ void main() {
 
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
+
+    final map = find.byType(ProximityMap);
+    expect(tester.widget<ProximityMap>(map).showGoogleMapsButton, isFalse);
+    expect(find.byTooltip('Open destination in Google Maps'), findsOneWidget);
+    expect(find.byTooltip('Open in Google Maps'), findsNothing);
+
+    await settings.updatePreferOfflineGoogleMaps(true);
+    await tester.pump();
+    expect(tester.widget<ProximityMap>(map).showGoogleMapsButton, isTrue);
+    expect(find.byTooltip('Open in Google Maps'), findsOneWidget);
+    expect((await repository.loadSettings()).preferOfflineGoogleMaps, isTrue);
+
+    await settings.updatePreferOfflineGoogleMaps(false);
+    await tester.pump();
+    expect(tester.widget<ProximityMap>(map).showGoogleMapsButton, isFalse);
+    expect(find.byTooltip('Open in Google Maps'), findsNothing);
+    expect(find.byTooltip('Open destination in Google Maps'), findsOneWidget);
 
     expect(find.text('Grand Central Station'), findsOneWidget);
     expect(find.text('STOP JOURNEY'), findsOneWidget);

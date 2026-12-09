@@ -877,15 +877,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     color: isDark ? const Color(0xFF27272A) : const Color(0xFFE2E8F0),
                   ),
 
-                  // Offline Google Maps Intent
+                  // Optional shortcut on the live journey map.
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text(
-                      'Launch Offline Google Maps',
+                      'Google Maps shortcut',
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                     ),
                     subtitle: const Text(
-                      'Provides one-tap button in active journeys to view your downloaded offline Google Maps area',
+                      'Show a shortcut on the journey map. Offline use depends on your downloaded Google Maps areas.',
                       style: TextStyle(fontSize: 12),
                     ),
                     value: settings.preferOfflineGoogleMaps,
